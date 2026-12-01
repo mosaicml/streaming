@@ -124,6 +124,28 @@ class TestCloudUploader:
 
 class TestS3Uploader:
 
+    @pytest.mark.usefixtures('s3_test')
+    @pytest.mark.parametrize('pool_size', [None, '32'])
+    def test_connection_pool_size(self, pool_size: str | None, monkeypatch: pytest.MonkeyPatch,
+                                  local_remote_dir: tuple[str, str]):
+        from botocore.config import Config
+
+        if pool_size is None:
+            monkeypatch.delenv('BOTO_MAX_POOL_CONNECTIONS', raising=False)
+        else:
+            monkeypatch.setenv('BOTO_MAX_POOL_CONNECTIONS', pool_size)
+        uploader = S3Uploader(out=(local_remote_dir[0], 's3://streaming-test-bucket/path'))
+        expected = Config().max_pool_connections if pool_size is None else int(pool_size)
+        assert uploader.s3.meta.config.max_pool_connections == expected
+
+    @pytest.mark.parametrize('pool_size', ['0', '-1', 'invalid'])
+    def test_invalid_connection_pool_size(self, pool_size: str, monkeypatch: pytest.MonkeyPatch,
+                                          local_remote_dir: tuple[str, str]):
+        monkeypatch.setenv('BOTO_MAX_POOL_CONNECTIONS', pool_size)
+        with pytest.raises(ValueError,
+                           match='BOTO_MAX_POOL_CONNECTIONS must be a positive integer'):
+            S3Uploader(out=(local_remote_dir[0], 's3://streaming-test-bucket/path'))
+
     @patch('streaming.base.storage.upload.S3Uploader.check_bucket_exists')
     @pytest.mark.parametrize('out', ['s3://bucket/dir', ('./dir1', 's3://bucket/dir/')])
     def test_instantiation(self, mocked_requests: Mock, out: Any):
