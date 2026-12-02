@@ -111,8 +111,13 @@ def get_partitions_orig(num_samples: int,
 
         # If padding we needed, repeat samples to populate it.
         if padding:
-            ids[:, -padding:] = ids[:,
-                                    -padding - node_ratio + 1 - padding:-padding - node_ratio + 1]
+            stop = -padding - node_ratio + 1
+            start = stop - padding
+            repeats = ids[:, start:stop]
+            if repeats.shape[1] != padding:
+                # Cycle through valid row entries when the usual slice cannot fill the padding.
+                repeats = ids[:, np.arange(padding) % samples_per_canonical_node]
+            ids[:, -padding:] = repeats
     else:
         warnings.warn(f'Trying to partition {num_samples} samples over {num_canonical_nodes}' +
                       f' canonical nodes. This will result in many samples being repeated, and ' +
