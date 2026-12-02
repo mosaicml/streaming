@@ -12,6 +12,17 @@ from streaming.base.world import World
 
 
 @pytest.mark.parametrize('partition_algo', ['orig', 'relaxed'])
+@pytest.mark.parametrize('num_samples', [3, 9])
+def test_partition_small_canonical_padding(partition_algo: str, num_samples: int):
+    partition = get_partitions(partition_algo, num_samples, 1, 8, 1, 1, 1)
+
+    assert partition.shape == (8, 1, 1, (num_samples + 7) // 8, 1)
+    samples = partition.transpose(3, 2, 0, 1, 4).ravel()
+    np.testing.assert_array_equal(samples[:num_samples], np.arange(num_samples))
+    assert np.all((0 <= samples) & (samples < num_samples))
+
+
+@pytest.mark.parametrize('partition_algo', ['orig', 'relaxed'])
 def test_partition_walk(partition_algo: str):
     num_samples = 1000
     num_canonical_nodes = 176
