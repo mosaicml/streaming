@@ -220,6 +220,42 @@ class TestMDSEncodings:
 
             assert np.array_equal(np.array(img), np.array(dec_data))
 
+    def test_jpegfile_unmodified_reuses_file_bytes(self):
+        np_data = np.random.randint(255, size=(64, 48, 3), dtype=np.uint8)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'img.jpg')
+            Image.fromarray(np_data).save(path, format='jpeg')
+            with open(path, 'rb') as f:
+                file_bytes = f.read()
+            img = Image.open(path)
+            assert mdsEnc.JPEG().encode(img) == file_bytes
+
+    @pytest.mark.parametrize('edit', ['thumbnail', 'draft', 'paste', 'putpixel'])
+    def test_jpegfile_inplace_edit_is_encoded(self, edit: str):
+        jpeg_enc = mdsEnc.JPEG()
+        np_data = np.zeros((64, 48, 3), dtype=np.uint8)
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'img.jpg')
+            Image.fromarray(np_data).save(path, format='jpeg')
+            img = Image.open(path)
+            if edit == 'thumbnail':
+                img.thumbnail((24, 24))
+            elif edit == 'draft':
+                img.draft('RGB', (24, 32))
+            elif edit == 'paste':
+                img.paste((255, 255, 255), (0, 0, 16, 16))
+            else:
+                for x in range(16):
+                    for y in range(16):
+                        img.putpixel((x, y), (255, 255, 255))
+            expected_size = img.size
+
+            dec_data = jpeg_enc.decode(jpeg_enc.encode(img))
+            assert dec_data.size == expected_size
+            if edit in {'paste', 'putpixel'}:
+                # The edited corner must survive the round trip (JPEG is lossy, so be lenient).
+                assert np.array(dec_data)[0, 0].mean() > 128
+
     @pytest.mark.parametrize('data', [b'99', 12.5])
     def test_jpeg_encode_invalid_data(self, data: Any):
         with pytest.raises(AttributeError):
