@@ -230,6 +230,12 @@ class NDArray(Encoding):
         """
         parts = []
 
+        # Values are stored (and decoded) in native byte order, so convert non-native arrays
+        # first. Otherwise e.g. a big-endian int32 array would be written as is and come back as
+        # different numbers, since its dtype name is still 'int32'.
+        if not obj.dtype.isnative:
+            obj = obj.astype(obj.dtype.newbyteorder('='))
+
         # Encode dtype, if not given in header.
         dtype_int = self._value_dtype2int.get(obj.dtype.name)
         if dtype_int is None:

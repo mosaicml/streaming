@@ -134,6 +134,21 @@ class TestMDSEncodings:
         assert b3_len < b2_len < b1_len
         assert b3_len == np.prod(shape) * dtype().nbytes
 
+    @pytest.mark.parametrize('dtype_str', ['uint16', 'int32', 'float32', 'int64', 'float64'])
+    @pytest.mark.parametrize('encoding_args', ['', ':{dtype}', ':{dtype}:2,3'])
+    def test_ndarray_encode_decode_non_native_byte_order(self, dtype_str: str, encoding_args: str):
+        native = np.arange(6, dtype=dtype_str).reshape(2, 3) + 1
+        swapped = native.astype(native.dtype.newbyteorder('S'))
+        assert not swapped.dtype.isnative
+        assert (swapped == native).all()
+
+        encoding = 'ndarray' + encoding_args.format(dtype=dtype_str)
+        encoded = mdsEnc.mds_encode(encoding, swapped)
+        assert encoded == mdsEnc.mds_encode(encoding, native)
+        decoded = mdsEnc.mds_decode(encoding, encoded)
+        assert decoded.dtype == native.dtype
+        assert (decoded == native).all()
+
     def test_error_no_elements_ndarray(self):
         encoding = 'ndarray'
         with pytest.raises(ValueError,
