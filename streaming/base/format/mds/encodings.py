@@ -470,7 +470,8 @@ class JPEG(Encoding):
     def encode(self, obj: Image.Image) -> bytes:
         self._validate(obj, Image.Image)
 
-        if isinstance(obj, JpegImageFile) and hasattr(obj, 'filename') and obj.filename:
+        if isinstance(obj, JpegImageFile) and hasattr(obj, 'filename') and obj.filename and \
+                self._is_unmodified(obj):
             try:
                 with open(obj.filename, 'rb') as f:
                     return f.read()
@@ -486,6 +487,24 @@ class JPEG(Encoding):
     def decode(self, data: bytes) -> Image.Image:
         inp = BytesIO(data)
         return Image.open(inp)
+
+    @staticmethod
+    def _is_unmodified(obj: JpegImageFile) -> bool:
+        """Whether the image still matches the JPEG file it was opened from.
+
+        Reusing the file bytes avoids a lossy re-encode, but is only correct if the image has not
+        been changed since it was opened. Pixel edits (``paste``, ``putpixel``, ``thumbnail``, ...)
+        load the image first, which empties ``tile``, and ``draft`` changes the decoder config
+        without loading. A multi-frame (MPO) image seeked away from its first frame no longer
+        matches the file either.
+
+        Args:
+            obj (JpegImageFile): Image opened from a JPEG file.
+
+        Returns:
+            bool: ``True`` if the file bytes can be stored as is.
+        """
+        return bool(obj.tile) and not obj.decoderconfig and obj.tell() == 0
 
 
 class PNG(Encoding):
