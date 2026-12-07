@@ -3,14 +3,86 @@
 
 import operator
 import os
+from pathlib import Path
 from shutil import rmtree
 from typing import Any
 
 import pytest
 from torch.utils.data import DataLoader
 
-from streaming import MDSWriter, StreamingDataset
+from streaming import MDSWriter, Stream, StreamingDataset
 from tests.common.utils import convert_to_mds
+
+
+@pytest.mark.parametrize('compression', [None, 'zstd'])
+@pytest.mark.parametrize('source_kind', ['local_only', 'same_path', 'linked_split'])
+def test_cache_pressure_preserves_local_source(tmp_path: Path, compression: str | None,
+                                               source_kind: str):
+    """A mixed-stream cache can rotate downloads without evicting source data."""
+    source = tmp_path / 'source' / 'train'
+    remote = tmp_path / 'remote' / 'train'
+    cache = tmp_path / 'cache'
+    for path, count in ((source, 2), (remote, 20)):
+        with MDSWriter(out=str(path),
+                       columns={'data': 'bytes'},
+                       compression=compression,
+                       size_limit=3072) as writer:
+            for i in range(count):
+                writer.write({'data': bytes([i]) * 2048})
+    original = {path.name: path.read_bytes() for path in source.iterdir()}
+
+    remote_source = None
+    if source_kind == 'same_path':
+        remote_source = str(source.parent) + os.sep
+    elif source_kind == 'linked_split':
+        alias = tmp_path / 'alias'
+        alias.mkdir()
+        (alias / 'train').symlink_to(source, target_is_directory=True)
+        remote_source = str(alias)
+
+    dataset = StreamingDataset(streams=[
+        Stream(local=str(source.parent), remote=remote_source, keep_zip=False),
+        Stream(remote=str(remote.parent), local=str(cache)),
+    ],
+                               split='train',
+                               batch_size=1,
+                               cache_limit='16kb')
+    for i in range(20):
+        assert dataset.get_item(i + 2)['data'] == bytes([i]) * 2048
+
+    assert {path.name: path.read_bytes() for path in source.iterdir()} == original
+    assert len(list((cache / 'train').glob('*.mds'))) < 20
+    assert dataset.get_item(2)['data'] == bytes(2048)
+    with pytest.raises(ValueError, match='without a separate remote copy'):
+        dataset.evict_shard(0)
+    assert dataset.get_item(0)['data'] == bytes(2048)
+    assert all((source / name).read_bytes() == data for name, data in original.items())
+
+
+def test_insufficient_cache_preserves_source_and_allows_retry(tmp_path: Path):
+    """Fail before marking a download as in progress if eviction cannot make room."""
+    source = tmp_path / 'source'
+    remote = tmp_path / 'remote'
+    for path, count in ((source, 10), (remote, 1)):
+        with MDSWriter(out=str(path), columns={'data': 'bytes'}, size_limit=3072) as writer:
+            for i in range(count):
+                writer.write({'data': bytes([i]) * 2048})
+    original = {path.name: path.read_bytes() for path in source.iterdir()}
+
+    dataset = StreamingDataset(streams=[
+        Stream(remote=str(source), local=str(source)),
+        Stream(remote=str(remote), local=str(tmp_path / 'cache')),
+    ],
+                               batch_size=1,
+                               cache_limit='16kb')
+    with pytest.raises(ValueError, match='no downloadable local shards'):
+        dataset.get_item(10)
+    assert {path.name: path.read_bytes() for path in source.iterdir()} == original
+    assert not dataset._cache_filelock.is_locked
+
+    dataset.cache_limit = 32_000
+    dataset.prepare_shard(10, blocking=False)
+    assert dataset.shards[10][0]['data'] == bytes(2048)
 
 
 def validate(remote: str, local: str, dataset: StreamingDataset, keep_zip: bool,
