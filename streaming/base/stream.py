@@ -20,6 +20,7 @@ from streaming.base.format import FileInfo, Reader, get_index_basename, reader_f
 from streaming.base.hashing import get_hash
 from streaming.base.registry_utils import create_registry
 from streaming.base.storage import CloudDownloader
+from streaming.base.storage.download import LocalDownloader
 from streaming.base.util import retry, wait_for_file_to_exist
 from streaming.base.world import World
 
@@ -158,12 +159,21 @@ class Stream:
         else:
             self.local = local
 
+        self._downloader = CloudDownloader.get(remote)
         self._keep_zip = keep_zip
         if keep_zip is not None:
             self.keep_zip = keep_zip
-            self.safe_keep_zip = self.keep_zip or self.remote in {None, self.local}
+            self.safe_keep_zip = self.keep_zip or not self._has_remote_copy
 
-        self._downloader = CloudDownloader.get(remote)
+    @property
+    def _has_remote_copy(self) -> bool:
+        if self.remote is None:
+            return False
+        if not isinstance(self._downloader, LocalDownloader):
+            return True
+        remote = os.path.realpath(os.path.join(self.remote, self.split))
+        local = os.path.realpath(os.path.join(self.local, self.split))
+        return os.path.normcase(remote) != os.path.normcase(local)
 
     def _get_temporary_directory(self) -> str:
         """Construct a path to a temporary directory based on remote and split."""
@@ -194,7 +204,7 @@ class Stream:
             self.validate_hash = default['validate_hash'] or None
         if self._keep_zip is None:
             self.keep_zip = default['keep_zip']
-            self.safe_keep_zip = default['keep_zip'] or self.remote in {None, self.local}
+        self.safe_keep_zip = self.keep_zip or not self._has_remote_copy
 
     @classmethod
     def validate_weights(cls, streams: Sequence[Self]) -> tuple[bool, bool]:

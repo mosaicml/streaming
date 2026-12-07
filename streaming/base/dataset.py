@@ -267,7 +267,8 @@ class StreamingDataset(Array, IterableDataset):
             If ``None``, its value is set to ``8 * batch_size``. Defaults to ``None``.
         cache_limit (Union[int, str], optional): Maximum size in bytes of this StreamingDataset's
             shard cache. Before downloading a shard, the least recently used resident shard(s)
-            may be evicted (deleted from the local cache) in order to stay under the limit.
+            with a separate source may be evicted (deleted from the local cache) in order to stay
+            under the limit. Shards whose only copy is local still count towards the limit.
             Set to ``None`` to disable shard eviction. Supports integer bytes as well as string
             human-readable bytes (e.g., ``100b``, ``64kb``, ``77mb``, and so on). Defaults to
             ``None``.
@@ -498,6 +499,8 @@ class StreamingDataset(Array, IterableDataset):
             self.num_samples += num_stream_samples
         self.stream_per_shard = np.array(stream_per_shard, np.int64)
         self.num_shards = len(self.shards)
+        remote_backed_streams = np.array([stream._has_remote_copy for stream in streams])
+        self._evictable_shards = remote_backed_streams[self.stream_per_shard]
 
         # Check that cache limit is possible.
         if self.cache_limit:
@@ -1076,6 +1079,9 @@ class StreamingDataset(Array, IterableDataset):
         Args:
             shard_id (int): Shard to evict.
         """
+        if not self._evictable_shards[shard_id]:
+            raise ValueError('Cannot evict a shard without a separate remote copy.')
+
         # Delete the shard's last access time, so that it is not searchable when finding the
         # coldest shard to evict. This is done by setting the time far into the future.
         self._shard_access_times[shard_id] = NEVER
@@ -1099,11 +1105,12 @@ class StreamingDataset(Array, IterableDataset):
         """
         states = self._shard_states.numpy()
         access_times = self._shard_access_times.numpy()
-        # Filter shard ids to include only local shards
-        local_shard_ids = np.where(states == _ShardState.LOCAL)[0]
+        # Only evict local shards that can be downloaded again.
+        local_shard_ids = np.where((states == _ShardState.LOCAL) & self._evictable_shards)[0]
         if local_shard_ids.size == 0:
-            raise ValueError('Attempted shard eviction, but there are no shards present locally ' +
-                             'to evict. Your cache limit may be too low.')
+            raise ValueError(
+                'Attempted shard eviction, but there are no downloadable local shards '
+                'to evict. Your cache limit may be too low.')
         local_shard_times = access_times[local_shard_ids]
         # Find local shard with oldest last access time
         coldest_shard_id = local_shard_ids[np.argmin(local_shard_times)]
@@ -1164,24 +1171,22 @@ class StreamingDataset(Array, IterableDataset):
 
         # Which state is it in?
         if state == _ShardState.REMOTE:
-            # If missing, transition state to preparing.
-            self._shard_states[shard_id] = _ShardState.PREPARING
-
             # Get the stream and shard.
             stream_id = self.stream_per_shard[shard_id]
             stream = self.streams[stream_id]
             shard = self.shards[shard_id]
 
-            # If cache_limit is enabled, we first may have to make space for the new shard.
-            if self.cache_limit:
-                # Evict one shard at a time until our download will stay under the cache limit.
-                # This means both the raw and zip forms of the shard due to decompressing.
-                shard_max_cache_usage = shard.get_max_size()
-                while self.cache_limit < self.cache_usage + shard_max_cache_usage:
-                    self._evict_coldest_shard()
+            try:
+                if self.cache_limit:
+                    # Account for both the raw and compressed forms during preparation.
+                    shard_max_cache_usage = shard.get_max_size()
+                    while self.cache_limit < self.cache_usage + shard_max_cache_usage:
+                        self._evict_coldest_shard()
 
-            # With the above preamble done, we can release the cache lock.
-            lock.release()
+                # Reserve the shard only after making room for it.
+                self._shard_states[shard_id] = _ShardState.PREPARING
+            finally:
+                lock.release()
 
             # Perform the download (shard will not be modified by others in PREPARING state).
             delta = stream.prepare_shard(shard)
