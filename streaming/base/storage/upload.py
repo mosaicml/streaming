@@ -6,6 +6,7 @@
 import logging
 import os
 import pathlib
+import posixpath
 import shutil
 import sys
 import urllib.parse
@@ -622,11 +623,13 @@ class HFUploader(CloudUploader):
     """Upload file from local machine to a Huggingface Dataset.
 
     Args:
-        out (str): Output dataset directory to save shard files.
+        out (str | Tuple[str, str]): Output dataset directory to save shard files.
 
             1. If ``out`` is a local directory, shard files are saved locally.
             2. If ``out`` is a remote directory then the shard files are uploaded to the
                remote location.
+            3. If ``out`` is a tuple of ``(local_dir, remote_dir)``, shard files are saved
+               in the local directory and uploaded to the remote directory.
         keep_local (bool): If the dataset is uploaded, whether to keep the local dataset
             shard file or remove it after uploading. Defaults to ``False``.
         progress_bar (bool): Display TQDM progress bars for uploading output dataset files to
@@ -637,7 +640,7 @@ class HFUploader(CloudUploader):
     """
 
     def __init__(self,
-                 out: str,
+                 out: Union[str, tuple[str, str]],
                  keep_local: bool = False,
                  progress_bar: bool = False,
                  retry: int = 2,
@@ -648,12 +651,13 @@ class HFUploader(CloudUploader):
         self.api = huggingface_hub.HfApi()
         self.fs = huggingface_hub.HfFileSystem(token=os.environ.get('HF_TOKEN', None))
 
-        obj = urllib.parse.urlparse(out)
+        remote = self.remote or ''
+        obj = urllib.parse.urlparse(remote)
         if obj.scheme != 'hf':
             raise ValueError(f'Expected remote path to start with `hf://`, got {out}.')
 
-        _, _, _, self.repo_org, self.repo_name, self.path = out.split('/', 5)
-        self.dataset_id = os.path.join(self.repo_org, self.repo_name)
+        _, _, _, self.repo_org, self.repo_name, self.path = remote.split('/', 5)
+        self.dataset_id = posixpath.join(self.repo_org, self.repo_name)
         self.check_dataset_exists()  # pyright: ignore
 
     def upload_file(self, filename: str):
@@ -667,8 +671,8 @@ class HFUploader(CloudUploader):
         def _upload_file():
             local_filename = os.path.join(self.local, filename)
             local_filename = local_filename.replace('\\', '/')
-            remote_filename = os.path.join('datasets', self.dataset_id, filename)
-            remote_filename = remote_filename.replace('\\', '/')
+            remote_filename = posixpath.join('datasets', self.dataset_id, self.path.strip('/'),
+                                             filename)
             logger.debug(f'Uploading to {remote_filename}')
 
             with self.fs.open(remote_filename, 'wb') as f:
