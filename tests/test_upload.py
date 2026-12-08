@@ -11,6 +11,7 @@ from unittest.mock import ANY, MagicMock, Mock, patch
 import boto3
 import pytest
 
+from streaming import MDSWriter
 from streaming.base.storage.upload import (AlipanUploader, AzureDataLakeUploader, AzureUploader,
                                            CloudUploader, DatabricksUnityCatalogUploader,
                                            DBFSUploader, GCSAuthentication, GCSUploader,
@@ -426,6 +427,37 @@ class TestAzureDataLakeUploader:
 
 
 class TestHFUploader:
+
+    @pytest.mark.parametrize('prefix,use_local_dir', [('', False), ('version/train', False),
+                                                      ('version/train/', True)])
+    def test_writer_uploads_to_requested_dataset_path(self, tmp_path, monkeypatch, prefix,
+                                                      use_local_dir):
+        remote_root = tmp_path / 'hub'
+
+        def open_remote(filename, mode):
+            destination = remote_root / filename
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            return destination.open(mode)
+
+        filesystem = Mock()
+        filesystem.open.side_effect = open_remote
+        monkeypatch.setattr('huggingface_hub.HfFileSystem', lambda **kwargs: filesystem)
+        monkeypatch.setattr(HFUploader, 'check_dataset_exists', lambda self: None)
+        monkeypatch.setattr('streaming.base.storage.upload.mkdtemp',
+                            lambda: str(tmp_path / 'temporary'))
+        remote = 'hf://datasets/org/repo/' + prefix
+        local = tmp_path / 'saved'
+        out = (str(local), remote) if use_local_dir else remote
+        with MDSWriter(out=out, columns={'id': 'int'}, keep_local=use_local_dir) as writer:
+            writer.write({'id': 7})
+
+        dataset = remote_root / 'datasets' / 'org' / 'repo' / prefix
+        assert {path for path in remote_root.rglob('*') if path.is_file()} == {
+            dataset / 'index.json',
+            dataset / 'shard.00000.mds',
+        }
+        if use_local_dir:
+            assert (local / 'index.json').read_bytes() == (dataset / 'index.json').read_bytes()
 
     @patch('streaming.base.storage.upload.HFUploader.check_dataset_exists')
     @pytest.mark.usefixtures('hf_credentials')
