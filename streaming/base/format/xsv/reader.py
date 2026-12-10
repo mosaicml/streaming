@@ -106,7 +106,8 @@ class XSVReader(SplitReader):
         parts = text.split(self.separator)
         sample = {}
         for name, encoding, part in zip(self.column_names, self.column_encodings, parts):
-            sample[name] = xsv_decode(encoding, part)
+            if self.selected_columns is None or name in self.selected_columns:
+                sample[name] = xsv_decode(encoding, part)
         return sample
 
     def get_sample_data(self, idx: int) -> bytes:

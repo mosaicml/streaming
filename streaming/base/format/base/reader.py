@@ -43,6 +43,9 @@ class Reader(Array, ABC):
             for 100 kilobyte (100*1024) and so on.
     """
 
+    column_names: list[str]
+    selected_columns: Optional[frozenset[str]] = None
+
     def __init__(
         self,
         dirname: str,

@@ -29,7 +29,7 @@ from streaming.base.constant import (BARRIER, BARRIER_FILELOCK, CACHE_FILELOCK, 
                                      DEFAULT_TIMEOUT, EPOCH_DATA, EPOCH_SHAPE, NEXT_EPOCH, RESUME,
                                      SHARD_ACCESS_TIMES, SHARD_STATES, TICK)
 from streaming.base.distributed import maybe_init_dist
-from streaming.base.format import get_index_basename
+from streaming.base.format import get_index_basename, select_columns
 from streaming.base.registry_utils import construct_from_registry
 from streaming.base.sampling import get_sampling
 from streaming.base.shared import (SharedArray, SharedBarrier, SharedMemory, SharedScalar,
@@ -312,6 +312,10 @@ class StreamingDataset(Array, IterableDataset):
         stream_name (str): The name of the Stream to use which is registered in streams_registry.
             Defaults to ``stream``.
         stream_config (dict[str, Any]): Additional arguments to pass to the Stream constructor.
+        columns (Sequence[str], optional): Sample columns to return. Each name must be present in
+            every shard. MDS and delimited readers decode only the selected fields. JSON readers
+            parse the full row before selecting fields. Shard downloads and sample reads retain
+            their usual sizes. Defaults to all columns.
     """
 
     def __init__(self,
@@ -340,7 +344,8 @@ class StreamingDataset(Array, IterableDataset):
                  allow_unsafe_types: bool = False,
                  replication: Optional[int] = None,
                  stream_name: str = 'stream',
-                 stream_config: Optional[dict[str, Any]] = None) -> None:
+                 stream_config: Optional[dict[str, Any]] = None,
+                 columns: Optional[Sequence[str]] = None) -> None:
         # Global arguments (which do not live in Streams).
         self.predownload = predownload
         self.cache_limit = cache_limit
@@ -496,6 +501,7 @@ class StreamingDataset(Array, IterableDataset):
             self.samples_per_stream[stream_id] = num_stream_samples
             self.shards += stream_shards
             self.num_samples += num_stream_samples
+        select_columns(self.shards, columns)
         self.stream_per_shard = np.array(stream_per_shard, np.int64)
         self.num_shards = len(self.shards)
 

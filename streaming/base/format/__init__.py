@@ -3,7 +3,7 @@
 
 """Individual dataset writer for every format."""
 
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from streaming.base.format.base import FileInfo, Reader
 from streaming.base.format.index import get_index_basename
@@ -14,7 +14,7 @@ from streaming.base.format.xsv import (CSVReader, CSVWriter, TSVReader, TSVWrite
 
 __all__ = [
     'CSVWriter', 'FileInfo', 'get_index_basename', 'JSONWriter', 'MDSWriter', 'Reader',
-    'reader_from_json', 'TSVWriter', 'XSVWriter'
+    'reader_from_json', 'select_columns', 'TSVWriter', 'XSVWriter'
 ]
 
 _readers = {
@@ -24,6 +24,19 @@ _readers = {
     'tsv': TSVReader,
     'xsv': XSVReader
 }
+
+
+def select_columns(shards: Sequence[Reader], columns: Optional[Sequence[str]]) -> None:
+    """Set the columns to return and check that they exist in every shard."""
+    if columns is None:
+        return
+    selected = frozenset([columns] if isinstance(columns, str) else columns)
+    for shard in shards:
+        missing = selected.difference(shard.column_names)
+        if missing:
+            raise ValueError(f'Columns {sorted(missing)} are missing from the shard. ' +
+                             f'Available columns: {shard.column_names}.')
+        shard.selected_columns = selected
 
 
 def reader_from_json(dirname: str, split: Optional[str], obj: dict[str, Any]) -> Reader:
