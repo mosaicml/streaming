@@ -5,13 +5,13 @@
 
 import json
 import os
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 import numpy as np
 from torch.utils.data import Dataset
 
 from streaming.base.array import Array
-from streaming.base.format import get_index_basename, reader_from_json
+from streaming.base.format import get_index_basename, reader_from_json, select_columns
 from streaming.base.spanner import Spanner
 
 __all__ = ['LocalDataset']
@@ -23,9 +23,14 @@ class LocalDataset(Array, Dataset):
     Args:
         local (str): Local dataset directory where shards are cached by split.
         split (str, optional): Which dataset split to use, if any. Defaults to ``None``.
+        columns (Sequence[str], optional): Sample columns to return. Each name must be present
+            in every shard. Defaults to all columns.
     """
 
-    def __init__(self, local: str, split: Optional[str] = None):
+    def __init__(self,
+                 local: str,
+                 split: Optional[str] = None,
+                 columns: Optional[Sequence[str]] = None):
         split = split or ''
 
         self.local = local
@@ -42,6 +47,7 @@ class LocalDataset(Array, Dataset):
         for info in obj['shards']:
             shard = reader_from_json(local, split, info)
             self.shards.append(shard)
+        select_columns(self.shards, columns)
         self.num_samples = sum([shard.samples for shard in self.shards])
 
         shard_sizes = np.array([x.samples for x in self.shards])

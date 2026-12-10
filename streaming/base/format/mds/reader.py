@@ -120,8 +120,8 @@ class MDSReader(JointReader):
                 idx += 4
         sample = {}
         for key, encoding, size in zip(self.column_names, self.column_encodings, sizes):
-            value = data[idx:idx + size]
-            sample[key] = mds_decode(encoding, value)
+            if self.selected_columns is None or key in self.selected_columns:
+                sample[key] = mds_decode(encoding, data[idx:idx + size])
             idx += size
         return sample
 

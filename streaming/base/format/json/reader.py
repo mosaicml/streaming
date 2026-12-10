@@ -56,6 +56,7 @@ class JSONReader(SplitReader):
         super().__init__(dirname, split, compression, hashes, raw_data, raw_meta, samples,
                          size_limit, zip_data, zip_meta)
         self.columns = columns
+        self.column_names = list(columns)
         self.newline = newline
 
     @classmethod
@@ -99,7 +100,10 @@ class JSONReader(SplitReader):
             Dict[str, Any]: Sample dict.
         """
         text = data.decode('utf-8')
-        return json.loads(text)
+        sample = json.loads(text)
+        if self.selected_columns is None:
+            return sample
+        return {name: sample[name] for name in self.column_names if name in self.selected_columns}
 
     def get_sample_data(self, idx: int) -> bytes:
         """Get the raw sample data at the index.
