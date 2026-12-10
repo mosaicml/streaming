@@ -91,6 +91,10 @@ export MOSAICML_STREAMING_AWS_REQUESTER_PAYS='streaming-bucket,another-bucket'
 ```
 ````
 
+### Upload connection pool
+
+Set `BOTO_MAX_POOL_CONNECTIONS` to a positive integer to change how many connections the S3 upload client keeps for reuse. For example, set `BOTO_MAX_POOL_CONNECTIONS=32` when writing shards concurrently with `MDSWriter`. When the variable is unset, the client uses the botocore default of 10 connections.
+
 ### Canned ACL
 Canned ACLs (Access Control Lists) are predefined sets of permissions in AWS S3 that you can apply to your objects. These can simplify the process of managing access to your S3 resources. Examples of canned ACLs include `private`, `public-read`, `public-read-write`, `authenticated-read`, etc. You can set a canned ACL for your S3 objects by using the `S3_CANNED_ACL` environment variable. This allows you to manage access permissions to your S3 resources in a simplified manner.
 

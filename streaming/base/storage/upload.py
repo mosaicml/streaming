@@ -244,7 +244,13 @@ class S3Uploader(CloudUploader):
         import boto3
         from botocore.config import Config
 
-        config = Config()
+        pool_size = os.environ.get('BOTO_MAX_POOL_CONNECTIONS')
+        if pool_size is None:
+            config = Config()
+        else:
+            if not pool_size.isdecimal() or int(pool_size) < 1:
+                raise ValueError('BOTO_MAX_POOL_CONNECTIONS must be a positive integer.')
+            config = Config(max_pool_connections=int(pool_size))
         # Create a session and use it to make our client. Unlike Resources and Sessions,
         # clients are generally thread-safe.
         session = boto3.session.Session()
