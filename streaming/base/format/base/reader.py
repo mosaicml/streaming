@@ -200,7 +200,7 @@ class Reader(Array, ABC):
                     if has_zip:
                         # Present: zip is unnecessary, so evict it.
                         has_zip = False
-                        self._evict_raw()
+                        self._evict_zip()
                     else:
                         # Present (normalized).
                         pass
