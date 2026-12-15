@@ -332,6 +332,34 @@ def test_accidental_shard_delete(local_remote_dir: Any):
     shutil.rmtree(local_dir, ignore_errors=True)
 
 
+@pytest.mark.parametrize('second_remote', ['none', 'same'])
+@pytest.mark.usefixtures('local_remote_dir')
+def test_decompressed_cache_reused_without_remote(local_remote_dir: Any, second_remote: str):
+    """A cache filled with ``keep_zip=False`` holds only raw shards.
+
+    Reading it again with no remote (or with remote == local) must keep and use those raw
+    shards, since they are the only copy left.
+    """
+    remote_dir, local_dir = local_remote_dir
+    convert_to_mds(out_root=remote_dir,
+                   dataset_name='sequencedataset',
+                   num_samples=117,
+                   compression='zstd',
+                   size_limit=1 << 8)
+
+    dataset = StreamingDataset(local=local_dir, remote=remote_dir, keep_zip=False, batch_size=1)
+    expected = [sample['id'] for sample in dataset]
+    del dataset
+    files_before = sorted(os.listdir(local_dir))
+    assert not any(name.endswith('.zstd') for name in files_before)
+
+    remote = None if second_remote == 'none' else local_dir
+    dataset = StreamingDataset(local=local_dir, remote=remote, batch_size=1)
+    assert sorted(os.listdir(local_dir)) == files_before
+    assert [sample['id'] for sample in dataset] == expected
+    assert sorted(os.listdir(local_dir)) == files_before
+
+
 @pytest.mark.usefixtures('local_remote_dir')
 def test_predownload_batch_size_warning(local_remote_dir: Any):
     remote_dir, local_dir = local_remote_dir
