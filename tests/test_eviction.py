@@ -289,3 +289,39 @@ def test_cache_filelock_reuse(local_remote_dir: tuple[str, str]):
             'Expected _cache_filelock to be reused in evict_shard'
 
     rmtree(local, ignore_errors=False)
+
+
+@pytest.mark.usefixtures('local_remote_dir')
+def test_set_up_local_drops_zip_when_raw_present(local_remote_dir: tuple[str, str]):
+    """A cache holding both raw and zip shards is reused with ``keep_zip=False``.
+
+    This happens after a previous run with ``keep_zip=True``, or a run that stopped between
+    decompressing a shard and removing its zip. The zip is the unnecessary copy, so it must be
+    the one removed, and cache usage must match what is actually on disk.
+    """
+    local, remote = local_remote_dir
+    with MDSWriter(out=remote, columns={'data': 'bytes'}, compression='zstd',
+                   size_limit=1 << 14) as out:
+        for _ in range(200):
+            out.write({'data': bytes(1000)})
+
+    # Fill the cache with both the raw and zip form of every shard.
+    dataset = StreamingDataset(remote=remote, local=local, keep_zip=True, batch_size=1)
+    for _ in dataset:
+        pass
+    del dataset
+
+    dataset = StreamingDataset(remote=remote, local=local, keep_zip=False, batch_size=1)
+    raw_basenames = {shard.raw_data.basename for shard in dataset.shards}
+    expected_usage = os.stat(os.path.join(local, 'index.json')).st_size + \
+        sum(shard.get_raw_size() for shard in dataset.shards)
+
+    # The raw shards are kept and the zips are dropped.
+    assert set(os.listdir(local)) == {'index.json'} | raw_basenames
+    assert dataset.cache_usage == expected_usage
+
+    # Iterating does not decompress anything again, so cache usage stays the same.
+    for _ in dataset:
+        pass
+    assert set(os.listdir(local)) == {'index.json'} | raw_basenames
+    assert dataset.cache_usage == expected_usage
