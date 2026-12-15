@@ -185,9 +185,11 @@ class Reader(Array, ABC):
                         # Present (normalized).
                         pass
                     else:
-                        # Missing: there is no natural way to arrive at this state, so drop raw.
-                        has_raw = False
-                        self._evict_raw()
+                        # Present: the raw files are complete and usable without the zip. This
+                        # is the case for a cache that was filled with ``keep_zip=False`` and is
+                        # now read with no remote (or with remote == local), where the raw files
+                        # may be the only copy of the shard, so they must not be deleted.
+                        pass
                 else:
                     if has_zip:
                         # Present: but missing raw, so need to decompress upon use.
