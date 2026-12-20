@@ -1,7 +1,7 @@
 # Copyright 2022-2024 MosaicML Streaming authors
 # SPDX-License-Identifier: Apache-2.0
 
-from typing import Union
+from typing import Optional, Union
 
 import numpy as np
 import pytest
@@ -71,11 +71,11 @@ def test_int_out_of_range(np_arange: NDArray[np.int64], strmg_arange: Range):
         validate(np_arange, strmg_arange, i)
 
 
-@pytest.mark.parametrize('start', [-142, -100, -99, -42, -1, 0, 42, 99, 100, 142])
-@pytest.mark.parametrize('stop', [-142, -100, -99, -42, -1, 0, 42, 99, 100, 142])
-@pytest.mark.parametrize('step', [-3, -1, 1, 3])
-def test_slice(start: int, stop: int, step: int, np_arange: NDArray[np.int64],
-               strmg_arange: Range):
+@pytest.mark.parametrize('start', [None, -142, -100, -99, -42, -1, 0, 42, 99, 100, 142])
+@pytest.mark.parametrize('stop', [None, -142, -100, -99, -42, -1, 0, 42, 99, 100, 142])
+@pytest.mark.parametrize('step', [None, -3, -1, 1, 3])
+def test_slice(start: Optional[int], stop: Optional[int], step: Optional[int],
+               np_arange: NDArray[np.int64], strmg_arange: Range):
     i = slice(start, stop, step)
     validate(np_arange, strmg_arange, i)
 
@@ -103,7 +103,19 @@ def slices():
         slice(1338, 42, -5),
         slice(-1337, 42, 5),
         slice(-1337, 42, -5),
+        slice(None, None, -1),
+        slice(None, None, -2),
+        slice(5, None, -1),
+        slice(None, 2, -1),
+        slice(None, 0, -1),
     ]
+
+
+def test_empty_array_slice():
+    empty_np = np.arange(0)
+    empty_strmg = Range(0)
+    for i in (slice(None), slice(None, None, -1), slice(0, 5), slice(5, None, -1)):
+        validate(empty_np, empty_strmg, i)
 
 
 def test_specific_slice(np_arange: NDArray[np.int64], strmg_arange: Range, slices: list[slice]):
