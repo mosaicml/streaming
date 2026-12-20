@@ -47,32 +47,7 @@ class Array:
         Returns:
             Iterator[int]: Its indices.
         """
-        if at.start is None:
-            start = 0
-        else:
-            start = at.start
-            if -self.size <= start < 0:
-                start += self.size
-
-        if at.stop is None:
-            stop = self.size
-        else:
-            stop = at.stop
-            if -self.size <= stop < 0:
-                stop += self.size
-
-        if at.step is None:
-            step = 1
-        else:
-            step = at.step
-
-        if 0 < step:
-            start = max(start, 0)
-            stop = min(stop, self.size)
-        else:
-            stop = max(stop, -1)
-            start = min(start, self.size - 1)
-
+        start, stop, step = at.indices(self.size)
         yield from range(start, stop, step)
 
     def __getitem__(self, at: Union[int, slice, list[int], NDArray[np.int64]]) -> Any:
