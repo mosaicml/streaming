@@ -279,7 +279,7 @@ dl = DataLoader(dataset, num_workers=...)
 
 ## Disk usage limits
 
-Dynamically delete least recently used shards in order to keep disk usage under a specified limit. This is enabled by setting the StreamingDataset argument `cache_limit`. See the [shuffling](./docs/source/fundamentals/shuffling.md) guide for more details.
+Dynamically delete least recently used shards in order to keep disk usage under a specified limit. This is enabled by setting the StreamingDataset argument `cache_limit`. See the [cache limit](./docs/source/dataset_configuration/shard_retrieval.md#cache-limit) guide for more details.
 
 ```
 dataset = StreamingDataset(
