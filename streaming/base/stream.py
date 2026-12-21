@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import tempfile
+import uuid
 from typing import Optional, Sequence
 
 import numpy as np
@@ -326,8 +327,15 @@ class Stream:
             raw_filename (str): Decompressed filename.
             compression (str, optional): Compression algorithm.
         """
-        # Load compressed.
-        data = open(zip_filename, 'rb').read()
+        # Load compressed. Another worker or process using the same local directory may have
+        # already decompressed this shard and removed the compressed file.
+        try:
+            with open(zip_filename, 'rb') as f:
+                data = f.read()
+        except FileNotFoundError:
+            if os.path.isfile(raw_filename):
+                return
+            raise
 
         # Validate what was downloaded.
         if self.validate_hash:
@@ -339,16 +347,29 @@ class Stream:
             if get_hash(self.validate_hash, data) != zip_info.hashes[self.validate_hash]:
                 raise ValueError(f'Checksum failure: {zip_filename}')
 
-        # Decompress and save that.
+        # Decompress and save that. Use a temporary filename unique to this writer so that
+        # concurrent workers or processes sharing the local directory do not overwrite or
+        # rename each other's temporary files. The final replacement is atomic, and both
+        # writers produce identical validated contents.
         data = decompress(compression, data)  # pyright: ignore
-        tmp_filename = raw_filename + '.tmp'
-        with open(tmp_filename, 'wb') as out:
-            out.write(data)
-        os.rename(tmp_filename, raw_filename)
+        tmp_filename = f'{raw_filename}.{os.getpid()}.{uuid.uuid4().hex}.tmp'
+        try:
+            with open(tmp_filename, 'wb') as out:
+                out.write(data)
+            os.replace(tmp_filename, raw_filename)
+        except BaseException:
+            try:
+                os.remove(tmp_filename)
+            except FileNotFoundError:
+                pass
+            raise
 
-        # Maybe remove compressed to save space.
+        # Maybe remove compressed to save space. Another process may have removed it already.
         if not self.safe_keep_zip:
-            os.remove(zip_filename)
+            try:
+                os.remove(zip_filename)
+            except FileNotFoundError:
+                pass
 
     def _prepare_shard_part(self,
                             raw_info: FileInfo,
