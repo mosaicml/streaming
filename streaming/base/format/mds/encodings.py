@@ -628,8 +628,10 @@ class JPEGArray(Encoding):
 
         n_images: int = np.frombuffer(data[:4], dtype=np.uint32)[0]
 
-        if n_images <= 0:
-            raise ValueError('Negative number of images decoded')
+        if n_images == 0:
+            if len(data) != 4:
+                raise ValueError('Unexpected data after an empty JPEG array')
+            return []
 
         image_bytes_offset = 4 + 4 * n_images
 
