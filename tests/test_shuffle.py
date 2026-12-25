@@ -46,6 +46,32 @@ def test_shuffle_py1br():
     check(get_shuffle_py1br)
 
 
+def test_shuffle_py1br_shuffles_trailing_samples():
+    shard_sizes = np.array([1000], dtype=np.int64)
+    block_size = 200
+    for seed in range(10):
+        ids = get_shuffle_py1br(shard_sizes,
+                                num_canonical_nodes=1,
+                                seed=seed,
+                                epoch=0,
+                                block_size=block_size)
+        assert sorted(ids) == list(range(1000))
+        # Check the last 20 samples are not left in untouched ascending order.
+        assert not np.array_equal(ids[-20:], np.arange(980, 1000))
+
+    # Multi-canonical-node check: each node's tail should be shuffled too.
+    multi_shard_sizes = np.array([2000], dtype=np.int64)
+    for seed in range(5):
+        ids = get_shuffle_py1br(multi_shard_sizes,
+                                num_canonical_nodes=2,
+                                seed=seed,
+                                epoch=0,
+                                block_size=block_size)
+        assert sorted(ids) == list(range(2000))
+        assert not np.array_equal(ids[980:1000], np.arange(980, 1000))
+        assert not np.array_equal(ids[1980:2000], np.arange(1980, 2000))
+
+
 def test_shuffle_py1e():
     check(get_shuffle_py1e)
 

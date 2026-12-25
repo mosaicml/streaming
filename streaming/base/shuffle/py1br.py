@@ -74,17 +74,16 @@ def get_shuffle_py1br(shard_sizes: NDArray[np.int64],
 
         # Get randomized and staggered block ranges for the current node.
         block_staggered_ranges = []
-        blocks_end = node_start_sample
-        node_stagger = stagger[node]
+        # The stagger only shifts where the first block starts.
+        blocks_end = node_start_sample - stagger[node]
         while blocks_end < node_stop_sample:
             rand_block_size = epoch_rng.integers(int(0.75 * block_size), int(1.25 * block_size))
             # We don't want the block to start before the first sample of the node.
-            staggered_block_start = max(blocks_end - node_stagger, node_start_sample)
+            staggered_block_start = max(blocks_end, node_start_sample)
             # We don't want the block to stop after the last sample of the node.
-            staggered_block_stop = min(blocks_end + rand_block_size - node_stagger,
-                                       node_stop_sample)
+            staggered_block_stop = min(blocks_end + rand_block_size, node_stop_sample)
             block_staggered_ranges.append((staggered_block_start, staggered_block_stop))
-            blocks_end += staggered_block_stop - staggered_block_start
+            blocks_end = staggered_block_stop
 
         # Shuffle within each staggered, randomized block.
         for block_start, block_stop in block_staggered_ranges:
