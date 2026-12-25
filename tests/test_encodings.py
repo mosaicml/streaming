@@ -227,7 +227,7 @@ class TestMDSEncodings:
             _ = jpeg_enc.encode(data)
 
     @pytest.mark.parametrize('mode', ['L', 'RGB'])
-    @pytest.mark.parametrize('num_images', [1, 3, 5])
+    @pytest.mark.parametrize('num_images', [0, 1, 3, 5])
     def test_jpeg_array_encode_decode(self, num_images: int, mode: str):
         """Test encoding and decoding a sequence of images using JPEGArray."""
         jpeg_array_enc = mdsEnc.JPEGArray()
@@ -277,7 +277,7 @@ class TestMDSEncodings:
         with pytest.raises(TypeError):
             jpeg_array_enc.encode(invalid_data)
 
-    @pytest.mark.parametrize('corrupt_data', [b'\x00\x00\x00\x05', b'\x01\x02\x03'])
+    @pytest.mark.parametrize('corrupt_data', [b'\x00\x00\x00\x05', b'\x01\x02\x03', b'\x00' * 5])
     def test_jpeg_array_decode_invalid_data(self, corrupt_data: bytes):
         """Test that corrupted or invalid encoded data raises errors during decoding."""
         jpeg_array_enc = mdsEnc.JPEGArray()
