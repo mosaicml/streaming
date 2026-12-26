@@ -75,6 +75,42 @@ def test_partition_drop_all(
     assert x.size == 0
 
 
+@pytest.mark.parametrize('partition_algo', ['orig', 'relaxed'])
+def test_partition_resume_with_canonical_padding(partition_algo: str):
+    # Eight canonical nodes receive 13 samples each, including seven repeats. The last
+    # batch still contains a new sample even though its offset exceeds the dataset size.
+    full = get_partitions(partition_algo, 97, 8, 1, 1, 2, 4)
+    batches = full.transpose(3, 2, 0, 1, 4).reshape(-1, 4)
+    assert batches.shape == (26, 4)
+    assert 96 in batches[-1]
+
+    resumed = get_partitions(partition_algo, 97, 8, 1, 1, 2, 4, drop_first=100)
+    np.testing.assert_array_equal(resumed[0, 0, 0, 0], batches[-1])
+    assert (resumed[0, 0, 1] == -1).all()
+
+    assert get_partitions(partition_algo, 97, 8, 1, 1, 2, 4, drop_first=104).size == 0
+    with pytest.raises(ValueError, match='Resuming further into the dataset'):
+        get_partitions(partition_algo, 97, 8, 1, 1, 2, 4, drop_first=105)
+
+
+@pytest.mark.parametrize('partition_algo', ['orig', 'relaxed'])
+def test_partition_resume_before_final_rank_padding(partition_algo: str):
+    # The last step reuses samples from earlier steps to give every rank one sample.
+    full = get_partitions(partition_algo, 9, 1, 1, 4, 1, 1)
+    resumed = get_partitions(partition_algo, 9, 1, 1, 4, 1, 1, drop_first=8)
+    np.testing.assert_array_equal(resumed, full[:, :, :, -1:])
+
+
+def test_partition_relaxed_resume_with_rank_padding():
+    # The initial partition rounds 109 samples up to 120 across 12 canonical nodes,
+    # then up to 128 across 16 ranks. Resuming on five nodes reshapes that partition.
+    full = get_partitions('relaxed', 109, 12, 4, 4, 1, 5)
+    seen = int(np.count_nonzero(full != -1))
+    assert seen == 128
+    resumed = get_partitions('relaxed', 109, 12, 5, 4, 1, 4, seen, initial_physical_nodes=4)
+    assert resumed.size == 0
+
+
 @pytest.mark.parametrize('num_samples', [400, 1000])
 @pytest.mark.parametrize('drop_additional', [1, 400])
 @pytest.mark.parametrize('num_canonical_nodes', [4])
