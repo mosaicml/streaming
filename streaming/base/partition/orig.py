@@ -57,13 +57,6 @@ def get_partitions_orig(num_samples: int,
                              'the other, otherwise striping slices of shards over nodes may ' +
                              'lead to each node downloading all shards')
 
-    # If drop_first isn't a multiple of num_physical_nodes, round down to make it divisible.
-    if drop_first % num_physical_nodes:
-        logger.warning(
-            '`drop_first` was not divisible by `num_physical_nodes`. Rounding it down ' +
-            'to make it divisible.')
-        drop_first -= drop_first % num_physical_nodes
-
     # Divide the full dataset sample range into a sample range per canonical node.
     samples_per_canonical_node = (num_samples + num_canonical_nodes - 1) // num_canonical_nodes
     node_ratio = 0
@@ -74,6 +67,30 @@ def get_partitions_orig(num_samples: int,
         if overflow:
             padding = node_ratio - overflow
     padded_samples_per_canonical_node = samples_per_canonical_node + padding
+
+    # Check the offset against the partition that actually produces the sample IDs.
+    # Canonical nodes and ranks both repeat samples, but workers only add -1 sentinels.
+    world_size = ranks_per_node * num_physical_nodes
+    padded_samples = num_canonical_nodes * padded_samples_per_canonical_node
+    padded_samples += -padded_samples % world_size
+    num_repeated_samples = padded_samples - num_samples
+
+    # Preserve the existing one-sample-per-rank allowance for already aligned datasets.
+    max_drop_first = num_samples + (num_repeated_samples or world_size)
+    if drop_first > max_drop_first:
+        raise ValueError(f'Resuming further into the dataset ({drop_first}) than it has samples ' +
+                         f'({num_samples})')
+
+    if num_repeated_samples:
+        logger.debug('Using %d repeated samples to balance canonical nodes and ranks.',
+                     num_repeated_samples)
+
+    # If drop_first isn't a multiple of num_physical_nodes, round down to make it divisible.
+    if drop_first % num_physical_nodes:
+        logger.warning(
+            '`drop_first` was not divisible by `num_physical_nodes`. Rounding it down ' +
+            'to make it divisible.')
+        drop_first -= drop_first % num_physical_nodes
 
     # For samples to be properly split across canonical nodes, there must be more samples than nodes.
     # The edge case is when the number of samples is equal to the number of canonical nodes, but this only works when
@@ -128,19 +145,13 @@ def get_partitions_orig(num_samples: int,
             [np.tile(current_samples, full_repeats), current_samples[:leftover_samples]])
         ids = ids.reshape(shape_needed)
 
-    # Flatten, drop samples that have already been seen, reshape back.
-    #
-    # ids: (physical nodes, samples per node).
-    ids = ids.transpose()
-    ids = ids.flatten()
-    ids = ids[drop_first:]
-    ids = ids.reshape(-1, num_physical_nodes)
-    ids = ids.transpose()
+    # Distribute sample IDs across physical nodes.
+    ids = ids.transpose().flatten().reshape(-1, num_physical_nodes).transpose()
 
-    # Interleave the node sample ranges over each node's ranks, padding with -1 for reshaping.
-    #
-    # ids: (physical nodes, samples per rank, ranks per node).
-    overflow = ids.shape[1] % ranks_per_node
+    # Select rank padding from the full node sequence, even if it repeats samples from
+    # before the checkpoint. Only copy the remaining samples when appending the repeats.
+    remaining = ids[:, drop_first // num_physical_nodes:]
+    overflow = remaining.shape[1] % ranks_per_node
     if overflow:
         underflow = ranks_per_node - overflow
         enough_padding_samples = ranks_per_node + underflow - 1 <= ids.shape[1]
@@ -158,9 +169,9 @@ def get_partitions_orig(num_samples: int,
             full_repeats = underflow // num_samples
             leftover_samples = underflow % num_samples
             last = np.concatenate([np.tile(ids, full_repeats), ids[:, :leftover_samples]], 1)
-        ids = np.concatenate([ids, last], 1)
+        remaining = np.concatenate([remaining, last], 1)
 
-    ids = ids.reshape(num_physical_nodes, -1, ranks_per_node)
+    ids = remaining.reshape(num_physical_nodes, -1, ranks_per_node)
 
     # Pad with -1 adequately for reshaping across workers.
     #
