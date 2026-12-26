@@ -20,6 +20,9 @@ class Spanner:
         self.span_size = span_size
         self.num_samples = sum(shard_sizes)
         self.shard_bounds = np.concatenate([np.zeros(1, np.int64), shard_sizes.cumsum()])
+        self.spans = []
+        if not len(shard_sizes):
+            return
 
         overflow = self.num_samples % span_size
         underflow = span_size - overflow if overflow else 0
@@ -30,7 +33,6 @@ class Spanner:
         span_lowest_shards = sample_shards.min(1)
         span_highest_shards = sample_shards.max(1)
 
-        self.spans = []
         for low, high in zip(span_lowest_shards, span_highest_shards):
             shards = np.arange(low, high + 1)
             self.spans.append(shards)

@@ -3,11 +3,24 @@
 
 from tempfile import TemporaryDirectory
 
+import pytest
 import torch
 from torch.utils.data import DataLoader
 
 from streaming import MDSWriter
 from streaming.base.local import LocalDataset
+
+
+def test_empty_local_dataset():
+    with TemporaryDirectory() as dirname:
+        with MDSWriter(out=dirname, columns={'value': 'int'}):
+            pass
+
+        dataset = LocalDataset(dirname)
+        assert len(dataset) == 0
+        assert list(DataLoader(dataset, batch_size=1)) == []
+        with pytest.raises(IndexError):
+            _ = dataset[0]
 
 
 def test_local_dataset():
