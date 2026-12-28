@@ -204,6 +204,16 @@ def generate_work_device_per_stream_batching(dataset: StreamingDataset, world: W
     # Padding to global_batch_size *should* be taken care of by the padding we did earlier, for node device batches.
     all_partition_batches = all_partition_batches.reshape(-1, global_batch_size)
 
+    # Only keep complete global batches. If a global batch had samples for some ranks but only padding
+    # for others, ranks would see different numbers of batches and distributed training would hang.
+    has_sample = all_partition_batches >= 0
+    is_complete = has_sample.all(axis=1)
+    if np.any(has_sample.any(axis=1) & ~is_complete):
+        logger.warning(
+            'Because of the `device_per_stream` batching method, device batches that do not fill a '
+            + 'complete global batch will be dropped.')
+    all_partition_batches = all_partition_batches[is_complete]
+
     # Discard previous batches that may have already finished
     resumption_batch = sample_in_epoch // global_batch_size
     all_partition_batches = all_partition_batches[resumption_batch:]
