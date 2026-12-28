@@ -7,6 +7,7 @@ import shutil
 from multiprocessing import Process
 from typing import Any, Optional
 
+import numpy as np
 import pytest
 from torch.utils.data import DataLoader
 
@@ -310,6 +311,59 @@ def test_dataloader_device_per_stream_batching(local_remote_dir: tuple[str, str]
         else:
             # Ensure all samples are from stream 2
             assert (device_batch >= 200).all()
+
+
+@pytest.mark.parametrize('physical_nodes', [1, 2])
+@pytest.mark.parametrize('ranks_per_node', [2, 4])
+@pytest.mark.parametrize('workers_per_rank', [1, 2])
+@pytest.mark.usefixtures('local_remote_dir')
+def test_device_per_stream_batching_same_batches_per_rank(local_remote_dir: tuple[str, str],
+                                                          physical_nodes: int, ranks_per_node: int,
+                                                          workers_per_rank: int):
+    # These sizes leave device batches that don't fill a global batch in every case tested here.
+    batch_size = 4
+    local, remote = local_remote_dir
+    streams = []
+    for stream_id, num_samples in enumerate([36, 40]):
+        stream_remote = os.path.join(remote, str(stream_id))
+        convert_to_mds(out_root=stream_remote,
+                       dataset_name='sequencedataset',
+                       num_samples=num_samples,
+                       size_limit=1 << 8)
+        streams.append(Stream(local=os.path.join(local, str(stream_id)), remote=stream_remote))
+
+    dataset = StreamingDataset(streams=streams,
+                               batch_size=batch_size,
+                               num_canonical_nodes=physical_nodes,
+                               batching_method='device_per_stream')
+    world = World(
+        num_nodes=physical_nodes,
+        ranks_per_node=ranks_per_node,
+        workers_per_rank=workers_per_rank,
+        worker=0,
+    )
+    global_batch_size = batch_size * physical_nodes * ranks_per_node
+
+    def get_global_batches(sample_in_epoch: int):
+        partition = generate_work(batching_method='device_per_stream',
+                                  dataset=dataset,
+                                  world=world,
+                                  epoch=0,
+                                  sample_in_epoch=sample_in_epoch)
+        # Every rank must get the same number of batches, or distributed training hangs.
+        batches_per_rank = (partition >= 0).all(axis=4).sum(axis=(2, 3))
+        assert (batches_per_rank == batches_per_rank[0, 0]).all()
+        global_batches = partition.transpose(3, 2, 0, 1, 4).reshape(-1, global_batch_size)
+        return global_batches[(global_batches >= 0).any(axis=1)]
+
+    global_batches = get_global_batches(sample_in_epoch=0)
+    assert len(global_batches) > 0
+    assert (global_batches >= 0).all()
+
+    # Resuming continues with the next global batch, including at the end of the epoch.
+    for num_used in [1, len(global_batches)]:
+        resumed = get_global_batches(sample_in_epoch=num_used * global_batch_size)
+        np.testing.assert_array_equal(resumed, global_batches[num_used:])
 
 
 @pytest.mark.parametrize('batch_size', [4, 7])
