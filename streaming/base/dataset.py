@@ -1408,21 +1408,16 @@ class StreamingDataset(Array, IterableDataset):
                 it.ready_index += 1
                 continue
 
-            # Wait for the shard for this sample to be downloaded and decompressed, if not already.
+            # A shard may finish downloading and be evicted between polls. Recheck its state
+            # on the next iteration before advancing past this sample.
             shard_id, _ = self.spanner[sample_id]
-            # During cold shard eviction, shard state might go in the reverse direction. If a shard
-            # is missing while fetching a sample, download it.
-            if self._shard_states[shard_id] == _ShardState.REMOTE:
+            state = self._shard_states[shard_id]
+            if state == _ShardState.LOCAL:
+                it.ready_index += 1
+            elif state == _ShardState.REMOTE:
                 self.prepare_shard(shard_id, False)
-            # Wait for a shard file to download completely.
-            while self._shard_states[shard_id] != _ShardState.LOCAL:
-                # Background thread or a main process crashed, terminate this thread.
-                if self._event.is_set():
-                    break
+            else:
                 sleep(TICK)
-
-            # Step forward one sample.
-            it.ready_index += 1
 
         # Note that we exited.
         it.on_exit()
