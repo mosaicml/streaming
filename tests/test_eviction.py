@@ -4,12 +4,15 @@
 import operator
 import os
 from shutil import rmtree
+from threading import Event
 from typing import Any
 
+import numpy as np
 import pytest
 from torch.utils.data import DataLoader
 
 from streaming import MDSWriter, StreamingDataset
+from streaming.base.dataset import _Iterator, _ShardState
 from tests.common.utils import convert_to_mds
 
 
@@ -231,6 +234,30 @@ def test_cache_limit_lower_than_few_shards(local_remote_dir: Any, cache_limit: s
                              shuffle=False,
                              batch_size=4,
                              cache_limit=cache_limit)
+
+
+def test_ready_thread_retries_evicted_shard(local_remote_dir: tuple[str, str],
+                                            monkeypatch: pytest.MonkeyPatch):
+    local, remote = local_remote_dir
+    convert_to_mds(out_root=remote, dataset_name='sequencedataset', num_samples=1)
+    dataset = StreamingDataset(remote=remote, local=local, batch_size=1)
+    dataset._event = Event()
+    it = _Iterator(np.array([0]))
+
+    # Another worker has written the file but hasn't published the LOCAL state yet.
+    dataset.prepare_shard(0)
+    dataset._shard_states[0] = _ShardState.PREPARING
+
+    def finish_and_evict(_: float):
+        # Finish and evict between polls. Fail instead of sleeping forever on a missing shard.
+        assert dataset._shard_states[0] == _ShardState.PREPARING
+        dataset._shard_states[0] = _ShardState.LOCAL
+        dataset.evict_shard(0)
+
+    monkeypatch.setattr('streaming.base.dataset.sleep', finish_and_evict)
+    dataset._ready_thread(it)
+    assert dataset._shard_states[0] == _ShardState.LOCAL
+    assert it.ready_index == 1
 
 
 @pytest.mark.usefixtures('local_remote_dir')
