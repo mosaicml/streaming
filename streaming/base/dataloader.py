@@ -6,11 +6,16 @@
 from typing import Any, Iterator, Optional
 
 from torch import Tensor
-from torch.utils.data import DataLoader
+from torch.utils.data import DataLoader, default_collate
 from transformers import BatchEncoding, BatchFeature
 
 from streaming.base.dataset import StreamingDataset
 from streaming.base.world import World
+
+
+def _collate_with_size(samples: list[Any]) -> tuple[int, Any]:
+    # Default collation transposes sequence fields, so their length can be the token count.
+    return len(samples), default_collate(samples)
 
 
 class StreamingDataLoader(DataLoader):
@@ -26,6 +31,8 @@ class StreamingDataLoader(DataLoader):
 
     def __init__(self, *args, **kwargs) -> None:  # pyright: ignore
         super().__init__(*args, **kwargs)
+        if self.collate_fn is default_collate and isinstance(self.dataset, StreamingDataset):
+            self.collate_fn = _collate_with_size
         self.num_samples_yielded = 0
 
     def _get_batch_size(self, batch: Any) -> int:
@@ -56,7 +63,11 @@ class StreamingDataLoader(DataLoader):
         """
         self.num_samples_yielded = 0
         for batch in super().__iter__():
-            self.num_samples_yielded += self._get_batch_size(batch)
+            if self.collate_fn is _collate_with_size:
+                size, batch = batch
+            else:
+                size = self._get_batch_size(batch)
+            self.num_samples_yielded += size
             yield batch
 
     def state_dict(self) -> Optional[dict[str, Any]]:

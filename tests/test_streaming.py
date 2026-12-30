@@ -10,12 +10,40 @@ from typing import Any, Optional
 import pytest
 from torch.utils.data import DataLoader
 
+from streaming import MDSWriter
 from streaming.base import Stream, StreamingDataLoader, StreamingDataset
 from streaming.base.batching import generate_work
 from streaming.base.stream import streams_registry
 from streaming.base.util import clean_stale_shared_memory
 from streaming.base.world import World
 from tests.common.utils import convert_to_mds
+
+
+@pytest.mark.parametrize('column', ['tokens', 'input_ids'])
+def test_resume_with_sequence_column(local_remote_dir: tuple[str, str], column: str):
+    local, remote = local_remote_dir
+    with MDSWriter(out=remote, columns={column: 'json', 'label': 'int'}) as writer:
+        for i in range(5):
+            writer.write({column: [i, i + 1, i + 2, i + 3], 'label': i})
+
+    def loader(name: str) -> StreamingDataLoader:
+        dataset = StreamingDataset(remote=remote,
+                                   local=os.path.join(local, name),
+                                   batch_size=2,
+                                   shuffle=False)
+        return StreamingDataLoader(dataset, batch_size=2)
+
+    original = loader('original')
+    batches = iter(original)
+    assert next(batches)['label'].tolist() == [0, 1]
+    state = original.state_dict()
+    assert state is not None and state['sample_in_epoch'] == 2
+    expected = [i for batch in batches for i in batch['label'].tolist()]
+    assert original.num_samples_yielded == 5
+
+    resumed = loader('resumed')
+    resumed.load_state_dict(state)
+    assert [i for batch in resumed for i in batch['label'].tolist()] == expected == [2, 3, 4]
 
 
 @pytest.mark.usefixtures('local_remote_dir')
