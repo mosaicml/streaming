@@ -233,6 +233,7 @@ class StreamingDataset(Array, IterableDataset):
       * Batching:
 
         * ``batching_method``
+        * ``epoch_order_cache``
 
 
     Args:
@@ -303,6 +304,11 @@ class StreamingDataset(Array, IterableDataset):
             ``None``.
         batching_method (str): Which batching method to use, either ``random``, ``stratified``,
             ``per_stream``, or ``device_per_stream``. Defaults to ``random``.
+        epoch_order_cache (str, optional): Directory for the most recent global sample order
+            with ``random`` batching. A restart in the same epoch can skip resampling and shuffling
+            even if the worker layout changes. Use a dedicated directory on persistent local
+            storage. The file uses about eight bytes per epoch sample, outside ``cache_limit``.
+            Defaults to ``None`` (disabled).
         allow_unsafe_types (bool): If a shard contains Pickle, which allows arbitrary code
             execution during deserialization, whether to keep going if ``True`` or raise an error
             if ``False``. Defaults to ``False``.
@@ -337,6 +343,7 @@ class StreamingDataset(Array, IterableDataset):
                  shuffle_seed: int = 9176,
                  shuffle_block_size: Optional[int] = None,
                  batching_method: str = 'random',
+                 epoch_order_cache: Optional[str] = None,
                  allow_unsafe_types: bool = False,
                  replication: Optional[int] = None,
                  stream_name: str = 'stream',
@@ -354,6 +361,7 @@ class StreamingDataset(Array, IterableDataset):
         self.shuffle_seed = shuffle_seed
         self.shuffle_block_size = shuffle_block_size
         self.batching_method = batching_method
+        self.epoch_order_cache = epoch_order_cache
         self.allow_unsafe_types = allow_unsafe_types
         self.replication = replication
 
@@ -400,6 +408,9 @@ class StreamingDataset(Array, IterableDataset):
             raise ValueError(
                 f'Invalid batching method: {batching_method}. ' +
                 f'Must be one of `random`, `stratified`, `per_stream`, or `device_per_stream`.')
+
+        if epoch_order_cache is not None and batching_method != 'random':
+            raise ValueError('epoch_order_cache requires random batching.')
 
         # Check shuffle seed.
         if self.shuffle_seed < 0:
